@@ -14,6 +14,7 @@ mimetypes.init()
 
 CUSTOM_EXT_MAP = {
     ".txt": ["text/plain"],
+    ".md": ["text/markdown", "text/plain"],
     ".pdf": ["application/pdf"],
     ".png": ["image/png"],
     ".jpg": ["image/jpeg"],
@@ -21,7 +22,74 @@ CUSTOM_EXT_MAP = {
     ".json": ["application/json", "text/plain"],
     ".csv": ["text/csv", "text/plain"],
     ".html": ["text/html"],
+    ".docx": [
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/zip",
+        "application/x-zip-compressed",
+    ],
+    ".xlsx": [
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/zip",
+        "application/x-zip-compressed",
+    ],
+    ".pptx": [
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/zip",
+        "application/x-zip-compressed",
+    ],
+    ".doc": ["application/msword", "application/x-ole-storage", "application/cdfv2"],
+    ".xls": ["application/vnd.ms-excel", "application/x-ole-storage", "application/cdfv2"],
+    ".ppt": ["application/vnd.ms-powerpoint", "application/x-ole-storage", "application/cdfv2"],
+    ".tif": ["image/tiff"],
+    ".tiff": ["image/tiff"],
+    ".mp3": ["audio/mp3", "audio/mpeg", "audio/x-mpeg"],
+    ".mp4": ["video/mp4"],
+    ".wav": ["audio/wav", "audio/x-wav"],
+    ".bin": ["application/x-executable", "application/octet-stream"],
 }
+
+MIME_ALIAS_MAP = {
+    "application/zip": [
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/x-zip-compressed",
+    ],
+    "application/x-ole-storage": [
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "application/cdfv2",
+    ],
+    "application/cdfv2": [
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "application/x-ole-storage",
+    ],
+    "audio/mpeg": ["audio/mp3", "audio/x-mpeg"],
+    "audio/mp3": ["audio/mpeg", "audio/x-mpeg"],
+    "audio/x-wav": ["audio/wav"],
+    "application/octet-stream": ["application/x-executable"],
+}
+
+
+def are_mimes_compatible(declared_mime: str, detected_mime: str) -> bool:
+    d = declared_mime.split(";")[0].strip().lower()
+    det = detected_mime.split(";")[0].strip().lower()
+    if d == det:
+        return True
+    if d.startswith("text/") and det.startswith("text/"):
+        return True
+    if d.startswith("audio/") and det.startswith("audio/"):
+        return True
+    if d.startswith("video/") and det.startswith("video/"):
+        return True
+    if det in MIME_ALIAS_MAP and d in MIME_ALIAS_MAP[det]:
+        return True
+    if d in MIME_ALIAS_MAP and det in MIME_ALIAS_MAP[d]:
+        return True
+    return False
 
 
 def is_extension_matching_mime(extension: str, detected_mime: str) -> bool:
@@ -32,13 +100,13 @@ def is_extension_matching_mime(extension: str, detected_mime: str) -> bool:
     detected_mime_clean = detected_mime.split(";")[0].strip().lower()
 
     if ext in CUSTOM_EXT_MAP:
-        if detected_mime_clean in CUSTOM_EXT_MAP[ext]:
+        if any(are_mimes_compatible(m, detected_mime_clean) for m in CUSTOM_EXT_MAP[ext]):
             return True
 
     guessed_mime, _ = mimetypes.guess_type(f"file{ext}")
     if guessed_mime:
         guessed_mime_clean = guessed_mime.split(";")[0].strip().lower()
-        if guessed_mime_clean == detected_mime_clean:
+        if are_mimes_compatible(guessed_mime_clean, detected_mime_clean):
             return True
         if guessed_mime_clean.startswith("text/") and detected_mime_clean.startswith("text/"):
             return True
@@ -74,8 +142,7 @@ class DetectionService:
         mismatch = False
 
         if reference.declared_mime_type:
-            decl_mime = reference.declared_mime_type.split(";")[0].strip().lower()
-            if decl_mime != detected_mime:
+            if not are_mimes_compatible(reference.declared_mime_type, detected_mime):
                 mismatch = True
 
         ext_to_check: Optional[str] = reference.declared_extension

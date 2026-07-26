@@ -54,7 +54,7 @@ def test_routing_decisions_for_various_profiles():
     )
     res = engine.evaluate(docx_profile)
     assert res.route == Route.DOCX_NATIVE
-    assert res.matched_rule == "docx-native"
+    assert "docx-native" in res.matched_rule
     assert res.confidence == 0.85
 
 

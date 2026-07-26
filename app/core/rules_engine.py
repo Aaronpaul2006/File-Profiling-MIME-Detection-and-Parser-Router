@@ -32,6 +32,14 @@ class RoutingRule:
         if "mismatch" in c and profile.mismatch != c["mismatch"]:
             return False
 
+        if "extensions" in c:
+            allowed_exts = [str(e).lower().lstrip(".") for e in c["extensions"]]
+            prof_ext = (profile.declared_extension or "").lower().lstrip(".")
+            if not prof_ext and profile.reference_id and "." in profile.reference_id:
+                prof_ext = profile.reference_id.rsplit(".", 1)[1].lower()
+            if prof_ext not in allowed_exts:
+                return False
+
         if "mime_type" in c:
             if profile.detected_mime_type.lower() != str(c["mime_type"]).lower():
                 return False
@@ -149,7 +157,6 @@ class RuleEngine:
                 break
 
         if matched_rule_obj:
-            # If matched rule is fallback-unsupported, use sentinel matched_rule "no_match"
             if matched_rule_obj.id == "fallback-unsupported" or matched_rule_obj.route == Route.UNSUPPORTED:
                 matched_rule_name = "no_match"
                 route = Route.UNSUPPORTED

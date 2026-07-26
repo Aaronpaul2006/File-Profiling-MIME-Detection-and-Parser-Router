@@ -41,48 +41,112 @@ rules:
     conditions:
       mime_type: "application/pdf"
 
-  - id: docx-native
+  # DOCX Rules
+  - id: docx-native-mime
     route: DOCX_NATIVE
     confidence: 0.85
     conditions:
-      mime_types:
-        - "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      mime_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-  - id: doc-legacy
+  - id: docx-native-zip
+    route: DOCX_NATIVE
+    confidence: 0.85
+    conditions:
+      extensions:
+        - "docx"
+      mime_types:
+        - "application/zip"
+        - "application/x-zip-compressed"
+
+  # DOC Legacy Rules
+  - id: doc-legacy-mime
     route: DOC_LEGACY
     confidence: 0.85
     conditions:
+      mime_type: "application/msword"
+
+  - id: doc-legacy-ole
+    route: DOC_LEGACY
+    confidence: 0.85
+    conditions:
+      extensions:
+        - "doc"
       mime_types:
         - "application/msword"
+        - "application/x-ole-storage"
+        - "application/cdfv2"
 
-  - id: xlsx-native
+  # XLSX Rules
+  - id: xlsx-native-mime
     route: XLSX_NATIVE
     confidence: 0.85
     conditions:
-      mime_types:
-        - "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-  - id: xls-legacy
+  - id: xlsx-native-zip
+    route: XLSX_NATIVE
+    confidence: 0.85
+    conditions:
+      extensions:
+        - "xlsx"
+      mime_types:
+        - "application/zip"
+        - "application/x-zip-compressed"
+
+  # XLS Legacy Rules
+  - id: xls-legacy-mime
     route: XLS_LEGACY
     confidence: 0.85
     conditions:
+      mime_type: "application/vnd.ms-excel"
+
+  - id: xls-legacy-ole
+    route: XLS_LEGACY
+    confidence: 0.85
+    conditions:
+      extensions:
+        - "xls"
       mime_types:
         - "application/vnd.ms-excel"
+        - "application/x-ole-storage"
+        - "application/cdfv2"
 
-  - id: pptx-native
+  # PPTX Rules
+  - id: pptx-native-mime
     route: PPTX_NATIVE
     confidence: 0.85
     conditions:
-      mime_types:
-        - "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      mime_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
-  - id: ppt-legacy
+  - id: pptx-native-zip
+    route: PPTX_NATIVE
+    confidence: 0.85
+    conditions:
+      extensions:
+        - "pptx"
+      mime_types:
+        - "application/zip"
+        - "application/x-zip-compressed"
+
+  # PPT Legacy Rules
+  - id: ppt-legacy-mime
     route: PPT_LEGACY
     confidence: 0.85
     conditions:
+      mime_type: "application/vnd.ms-powerpoint"
+
+  - id: ppt-legacy-ole
+    route: PPT_LEGACY
+    confidence: 0.85
+    conditions:
+      extensions:
+        - "ppt"
       mime_types:
         - "application/vnd.ms-powerpoint"
+        - "application/x-ole-storage"
+        - "application/cdfv2"
 
+  # Image Rules
   - id: image-document
     route: IMAGE_DOCUMENT
     confidence: 0.85
