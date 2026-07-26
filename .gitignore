@@ -31,6 +31,10 @@ env/
 .coverage
 htmlcov/
 
+# Databases
+*.db
+*.sqlite3
+
 # Environment Variables
 .env
 

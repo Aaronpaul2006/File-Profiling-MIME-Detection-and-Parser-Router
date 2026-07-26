@@ -1,16 +1,18 @@
 import pytest
 import yaml
-from app.core.rules_engine import RuleEngine, RoutingRule
+from app.core.rules_engine import RuleEngine
 from app.models.route import Route
-from app.models.profile import ProfileResponse
+from app.models.profile import ExtractedProfile
 
 
 def test_load_routing_rules_yaml():
     engine = RuleEngine("rules/routing_rules.yaml")
+    assert engine.route_version == "1.0.0"
     assert len(engine.rules) > 0
     for rule in engine.rules:
         assert isinstance(rule.id, str)
         assert isinstance(rule.route, Route)
+        assert isinstance(rule.confidence, float)
         assert isinstance(rule.conditions, dict)
 
 
@@ -18,7 +20,7 @@ def test_routing_decisions_for_various_profiles():
     engine = RuleEngine("rules/routing_rules.yaml")
 
     # Native PDF
-    native_pdf_profile = ProfileResponse(
+    native_pdf_profile = ExtractedProfile(
         reference_id="ref-1",
         detected_mime_type="application/pdf",
         mismatch=False,
@@ -27,10 +29,12 @@ def test_routing_decisions_for_various_profiles():
     )
     res = engine.evaluate(native_pdf_profile)
     assert res.route == Route.PDF_NATIVE
-    assert res.matched_rule_id == "pdf-native-high-text"
+    assert res.matched_rule == "pdf-native-high-text"
+    assert res.confidence == 0.95
+    assert res.route_version == "1.0.0"
 
     # Scanned PDF
-    scanned_pdf_profile = ProfileResponse(
+    scanned_pdf_profile = ExtractedProfile(
         reference_id="ref-2",
         detected_mime_type="application/pdf",
         mismatch=False,
@@ -39,24 +43,26 @@ def test_routing_decisions_for_various_profiles():
     )
     res = engine.evaluate(scanned_pdf_profile)
     assert res.route == Route.PDF_SCANNED
-    assert res.matched_rule_id == "pdf-scanned-high-image"
+    assert res.matched_rule == "pdf-scanned-high-image"
+    assert res.confidence == 0.95
 
     # DOCX
-    docx_profile = ProfileResponse(
+    docx_profile = ExtractedProfile(
         reference_id="ref-3",
         detected_mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         mismatch=False,
     )
     res = engine.evaluate(docx_profile)
     assert res.route == Route.DOCX_NATIVE
-    assert res.matched_rule_id == "docx-native"
+    assert res.matched_rule == "docx-native"
+    assert res.confidence == 0.85
 
 
 def test_quarantine_for_security_flags():
     engine = RuleEngine("rules/routing_rules.yaml")
 
     # Encrypted
-    encrypted_profile = ProfileResponse(
+    encrypted_profile = ExtractedProfile(
         reference_id="ref-enc",
         detected_mime_type="application/pdf",
         mismatch=False,
@@ -64,10 +70,12 @@ def test_quarantine_for_security_flags():
     )
     res_enc = engine.evaluate(encrypted_profile)
     assert res_enc.route == Route.QUARANTINE
-    assert res_enc.matched_rule_id == "quarantine-encrypted"
+    assert res_enc.matched_rule == "quarantine-encrypted"
+    assert res_enc.confidence == 1.0
+    assert any("encrypted" in w.lower() for w in res_enc.warnings)
 
     # Corrupt
-    corrupt_profile = ProfileResponse(
+    corrupt_profile = ExtractedProfile(
         reference_id="ref-corrupt",
         detected_mime_type="application/pdf",
         mismatch=False,
@@ -75,10 +83,12 @@ def test_quarantine_for_security_flags():
     )
     res_corrupt = engine.evaluate(corrupt_profile)
     assert res_corrupt.route == Route.QUARANTINE
-    assert res_corrupt.matched_rule_id == "quarantine-corrupt"
+    assert res_corrupt.matched_rule == "quarantine-corrupt"
+    assert res_corrupt.confidence == 1.0
+    assert any("corrupt" in w.lower() for w in res_corrupt.warnings)
 
     # Mismatch (Spoofing)
-    mismatch_profile = ProfileResponse(
+    mismatch_profile = ExtractedProfile(
         reference_id="ref-mismatch",
         detected_mime_type="text/plain",
         declared_mime_type="application/pdf",
@@ -86,22 +96,26 @@ def test_quarantine_for_security_flags():
     )
     res_mismatch = engine.evaluate(mismatch_profile)
     assert res_mismatch.route == Route.QUARANTINE
-    assert res_mismatch.matched_rule_id == "quarantine-mismatch"
+    assert res_mismatch.matched_rule == "quarantine-mismatch"
+    assert res_mismatch.confidence == 1.0
+    assert any("mismatch" in w.lower() for w in res_mismatch.warnings)
 
 
 def test_unmatched_profile_returns_unsupported():
     engine = RuleEngine("rules/routing_rules.yaml")
-    unrecognized_profile = ProfileResponse(
+    unrecognized_profile = ExtractedProfile(
         reference_id="ref-unknown",
         detected_mime_type="audio/mp3",
         mismatch=False,
     )
     res = engine.evaluate(unrecognized_profile)
     assert res.route == Route.UNSUPPORTED
+    assert res.matched_rule == "no_match"
+    assert res.confidence == 0.0
+    assert any("no matching routing rule" in w.lower() for w in res.warnings)
 
 
 def test_yaml_only_rule_addition(tmp_path):
-    # Copy existing YAML content to a temporary YAML file
     with open("rules/routing_rules.yaml", "r", encoding="utf-8") as f:
         yaml_content = yaml.safe_load(f)
 
@@ -111,32 +125,30 @@ def test_yaml_only_rule_addition(tmp_path):
 
     engine = RuleEngine(str(temp_yaml_file))
 
-    # Currently unhandled MIME type
-    markdown_profile = ProfileResponse(
+    markdown_profile = ExtractedProfile(
         reference_id="ref-md",
         detected_mime_type="text/markdown",
         mismatch=False,
     )
-    # Before adding YAML rule, matches fallback UNSUPPORTED
     res_before = engine.evaluate(markdown_profile)
     assert res_before.route == Route.UNSUPPORTED
+    assert res_before.matched_rule == "no_match"
 
-    # Add new rule to YAML file ONLY (no Python code modification)
     yaml_content["rules"].insert(
         0,
         {
             "id": "markdown-custom-rule",
             "route": "DOCX_NATIVE",
+            "confidence": 0.9,
             "conditions": {"mime_type": "text/markdown"},
         },
     )
     with open(temp_yaml_file, "w", encoding="utf-8") as f:
         yaml.dump(yaml_content, f)
 
-    # Reload engine from updated YAML file
     engine.load_rules()
 
-    # Re-evaluate
     res_after = engine.evaluate(markdown_profile)
     assert res_after.route == Route.DOCX_NATIVE
-    assert res_after.matched_rule_id == "markdown-custom-rule"
+    assert res_after.matched_rule == "markdown-custom-rule"
+    assert res_after.confidence == 0.9

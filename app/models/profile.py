@@ -7,7 +7,7 @@ class ProfileRequest(BaseModel):
     reference_id: str
 
 
-class ProfileResponse(BaseModel):
+class ExtractedProfile(BaseModel):
     reference_id: str
     detected_mime_type: str
     declared_mime_type: Optional[str] = None
@@ -19,5 +19,13 @@ class ProfileResponse(BaseModel):
     language_candidates: List[str] = Field(default_factory=list)
     native_text_ratio: Optional[float] = None
     image_only_page_ratio: Optional[float] = None
-    route: Optional[Route] = None
-    matched_rule_id: Optional[str] = None
+
+
+class ProfileResponse(BaseModel):
+    reference_id: str
+    route: Route
+    confidence: float
+    matched_rule: str
+    route_version: str
+    warnings: List[str] = Field(default_factory=list)
+    profile: ExtractedProfile

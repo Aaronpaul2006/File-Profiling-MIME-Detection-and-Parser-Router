@@ -1,82 +1,98 @@
+version: "1.0.0"
+
 rules:
   # Security Fallback Rules (Evaluated First)
   - id: quarantine-corrupt
     route: QUARANTINE
+    confidence: 1.0
     conditions:
       corrupt: true
 
   - id: quarantine-encrypted
     route: QUARANTINE
+    confidence: 1.0
     conditions:
       encrypted: true
 
   - id: quarantine-mismatch
     route: QUARANTINE
+    confidence: 1.0
     conditions:
       mismatch: true
 
   # Content-Specific Rules
   - id: pdf-native-high-text
     route: PDF_NATIVE
+    confidence: 0.95
     conditions:
       mime_type: "application/pdf"
       native_text_ratio_min: 0.7
 
   - id: pdf-scanned-high-image
     route: PDF_SCANNED
+    confidence: 0.95
     conditions:
       mime_type: "application/pdf"
       image_only_page_ratio_min: 0.7
 
   - id: pdf-mixed
     route: PDF_MIXED
+    confidence: 0.85
     conditions:
       mime_type: "application/pdf"
 
   - id: docx-native
     route: DOCX_NATIVE
+    confidence: 0.85
     conditions:
       mime_types:
         - "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
   - id: doc-legacy
     route: DOC_LEGACY
+    confidence: 0.85
     conditions:
       mime_types:
         - "application/msword"
 
   - id: xlsx-native
     route: XLSX_NATIVE
+    confidence: 0.85
     conditions:
       mime_types:
         - "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
   - id: xls-legacy
     route: XLS_LEGACY
+    confidence: 0.85
     conditions:
       mime_types:
         - "application/vnd.ms-excel"
 
   - id: pptx-native
     route: PPTX_NATIVE
+    confidence: 0.85
     conditions:
       mime_types:
         - "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
   - id: ppt-legacy
     route: PPT_LEGACY
+    confidence: 0.85
     conditions:
       mime_types:
         - "application/vnd.ms-powerpoint"
 
   - id: image-document
     route: IMAGE_DOCUMENT
+    confidence: 0.85
     conditions:
       mime_types:
         - "image/tiff"
 
   - id: image-general
     route: IMAGE_GENERAL
+    confidence: 0.85
     conditions:
       mime_types:
         - "image/png"
@@ -84,4 +100,5 @@ rules:
 
   - id: fallback-unsupported
     route: UNSUPPORTED
+    confidence: 0.0
     conditions: {}

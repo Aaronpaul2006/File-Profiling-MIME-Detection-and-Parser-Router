@@ -4,10 +4,11 @@ from typing import Optional, List
 import magic
 
 from app.models.file_reference import FileReference
-from app.models.profile import ProfileResponse
+from app.models.profile import ProfileResponse, ExtractedProfile
 from app.services.pdf_profiler import analyze_pdf
 from app.services.language_detector import detect_language_candidates
 from app.core.rules_engine import default_rule_engine
+from app.core.persistence import default_decision_repository
 
 mimetypes.init()
 
@@ -24,9 +25,6 @@ CUSTOM_EXT_MAP = {
 
 
 def is_extension_matching_mime(extension: str, detected_mime: str) -> bool:
-    """
-    Checks if a file extension is compatible with the sniffed/detected MIME type.
-    """
     ext = extension.strip().lower()
     if not ext.startswith("."):
         ext = f".{ext}"
@@ -57,8 +55,8 @@ def is_extension_matching_mime(extension: str, detected_mime: str) -> bool:
 
 class DetectionService:
     """
-    Service for MIME detection, file-spoofing defense, metadata extraction,
-    PDF sampling, language detection, and rule engine routing.
+    Service for MIME detection, spoofing defense, PDF sampling, rule routing,
+    and decision persistence.
     """
 
     def sniff_mime_type(self, storage_path: str) -> str:
@@ -90,7 +88,7 @@ class DetectionService:
             if not is_extension_matching_mime(ext_to_check, detected_mime):
                 mismatch = True
 
-        # Initial default fields
+        # Defaults for extracted profile
         page_count: Optional[int] = None
         encrypted: Optional[bool] = None
         corrupt: bool = False
@@ -119,7 +117,7 @@ class DetectionService:
                 except Exception:
                     corrupt = True
 
-        response = ProfileResponse(
+        extracted_profile = ExtractedProfile(
             reference_id=reference.reference_id,
             detected_mime_type=detected_mime,
             declared_mime_type=reference.declared_mime_type,
@@ -134,11 +132,28 @@ class DetectionService:
         )
 
         # 3. Rule Engine Routing Decision
-        routing_res = default_rule_engine.evaluate(response)
-        response.route = routing_res.route
-        response.matched_rule_id = routing_res.matched_rule_id
+        eval_res = default_rule_engine.evaluate(extracted_profile)
 
-        return response
+        # 4. Persist Routing Decision
+        default_decision_repository.save_decision(
+            reference_id=reference.reference_id,
+            route=eval_res.route,
+            confidence=eval_res.confidence,
+            matched_rule=eval_res.matched_rule,
+            route_version=eval_res.route_version,
+            warnings=eval_res.warnings,
+        )
+
+        # 5. Build Complete ProfileResponse
+        return ProfileResponse(
+            reference_id=reference.reference_id,
+            route=eval_res.route,
+            confidence=eval_res.confidence,
+            matched_rule=eval_res.matched_rule,
+            route_version=eval_res.route_version,
+            warnings=eval_res.warnings,
+            profile=extracted_profile,
+        )
 
 
 default_detection_service = DetectionService()

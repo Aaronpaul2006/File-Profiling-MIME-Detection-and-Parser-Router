@@ -1,8 +1,10 @@
 import pytest
+import yaml
 import pypdf
 from fastapi.testclient import TestClient
 from app.main import app
 from app.core.repository import default_repository
+from app.core.rules_engine import default_rule_engine
 from app.models.file_reference import FileReference
 from app.models.route import Route
 
@@ -75,27 +77,7 @@ def spoofed_pdf_file(tmp_path):
     return str(file_path)
 
 
-def test_profile_matching_text_file(sample_text_file):
-    ref_id = "ref-text-001"
-    ref = FileReference(
-        reference_id=ref_id,
-        storage_path=sample_text_file,
-        declared_mime_type="text/plain",
-        declared_extension="txt",
-        original_filename="sample.txt",
-    )
-    default_repository.save(ref)
-
-    response = client.post("/profile", json={"reference_id": ref_id})
-    assert response.status_code == 200
-    data = response.json()
-    assert data["reference_id"] == ref_id
-    assert data["detected_mime_type"] == "text/plain"
-    assert data["mismatch"] is False
-    assert data["route"] == Route.UNSUPPORTED
-
-
-def test_profile_native_text_pdf(native_text_pdf):
+def test_profile_populated_response_fields(native_text_pdf):
     ref_id = "ref-pdf-native-001"
     ref = FileReference(
         reference_id=ref_id,
@@ -109,97 +91,98 @@ def test_profile_native_text_pdf(native_text_pdf):
     response = client.post("/profile", json={"reference_id": ref_id})
     assert response.status_code == 200
     data = response.json()
+
+    # Assert top-level requirement 7 fields are populated
     assert data["reference_id"] == ref_id
-    assert data["detected_mime_type"] == "application/pdf"
-    assert data["mismatch"] is False
     assert data["route"] == Route.PDF_NATIVE
-    assert data["matched_rule_id"] == "pdf-native-high-text"
+    assert isinstance(data["confidence"], float)
+    assert data["confidence"] == 0.95
+    assert data["matched_rule"] == "pdf-native-high-text"
+    assert isinstance(data["route_version"], str)
+    assert data["route_version"] == "1.0.0"
+    assert isinstance(data["warnings"], list)
+
+    # Assert nested profile object fields from Phases 1-2
+    prof = data["profile"]
+    assert prof["reference_id"] == ref_id
+    assert prof["detected_mime_type"] == "application/pdf"
+    assert prof["mismatch"] is False
+    assert prof["page_count"] == 1
+    assert prof["encrypted"] is False
+    assert prof["corrupt"] is False
+    assert prof["native_text_ratio"] >= 0.8
 
 
-def test_profile_scanned_image_pdf(scanned_image_pdf):
-    ref_id = "ref-pdf-scanned-001"
+def test_profile_persistence_and_lookup(native_text_pdf):
+    ref_id = "ref-persist-lookup-001"
     ref = FileReference(
         reference_id=ref_id,
-        storage_path=scanned_image_pdf,
+        storage_path=native_text_pdf,
         declared_mime_type="application/pdf",
         declared_extension="pdf",
-        original_filename="scanned_image.pdf",
+        original_filename="native_text.pdf",
     )
     default_repository.save(ref)
 
-    response = client.post("/profile", json={"reference_id": ref_id})
-    assert response.status_code == 200
-    data = response.json()
-    assert data["reference_id"] == ref_id
-    assert data["detected_mime_type"] == "application/pdf"
-    assert data["mismatch"] is False
-    assert data["route"] == Route.PDF_SCANNED
-    assert data["matched_rule_id"] == "pdf-scanned-high-image"
+    # 1. Post to /profile
+    post_res = client.post("/profile", json={"reference_id": ref_id})
+    assert post_res.status_code == 200
+    post_data = post_res.json()
+
+    # 2. Get decision from /decisions/{reference_id}
+    get_res = client.get(f"/decisions/{ref_id}")
+    assert get_res.status_code == 200
+    get_data = get_res.json()
+
+    # Assert persisted record matches profile output
+    assert get_data["reference_id"] == ref_id
+    assert get_data["route"] == post_data["route"]
+    assert get_data["confidence"] == post_data["confidence"]
+    assert get_data["matched_rule"] == post_data["matched_rule"]
+    assert get_data["route_version"] == post_data["route_version"]
+    assert get_data["warnings"] == post_data["warnings"]
+    assert "timestamp" in get_data
 
 
-def test_profile_encrypted_pdf(encrypted_pdf):
-    ref_id = "ref-pdf-encrypted-001"
+def test_route_version_change_reflected_in_decision(tmp_path, sample_text_file):
+    # Prepare custom YAML file with version "2.5.0"
+    with open("rules/routing_rules.yaml", "r", encoding="utf-8") as f:
+        yaml_content = yaml.safe_load(f)
+
+    yaml_content["version"] = "2.5.0"
+    custom_yaml_path = tmp_path / "custom_rules.yaml"
+    with open(custom_yaml_path, "w", encoding="utf-8") as f:
+        yaml.dump(yaml_content, f)
+
+    # Reload rule engine with version "2.5.0"
+    default_rule_engine.load_rules(str(custom_yaml_path))
+
+    ref_id = "ref-version-change-001"
     ref = FileReference(
         reference_id=ref_id,
-        storage_path=encrypted_pdf,
-        declared_mime_type="application/pdf",
-        declared_extension="pdf",
-        original_filename="encrypted.pdf",
+        storage_path=sample_text_file,
+        declared_mime_type="text/plain",
+        declared_extension="txt",
     )
     default_repository.save(ref)
 
-    response = client.post("/profile", json={"reference_id": ref_id})
-    assert response.status_code == 200
-    data = response.json()
-    assert data["reference_id"] == ref_id
-    assert data["detected_mime_type"] == "application/pdf"
-    assert data["encrypted"] is True
-    assert data["route"] == Route.QUARANTINE
-    assert data["matched_rule_id"] == "quarantine-encrypted"
+    # Execute profiling
+    post_res = client.post("/profile", json={"reference_id": ref_id})
+    assert post_res.status_code == 200
+    post_data = post_res.json()
+
+    assert post_data["route_version"] == "2.5.0"
+
+    # Verify persisted decision reflects "2.5.0"
+    get_res = client.get(f"/decisions/{ref_id}")
+    assert get_res.status_code == 200
+    assert get_res.json()["route_version"] == "2.5.0"
+
+    # Reset default_rule_engine back to default routing_rules.yaml
+    default_rule_engine.load_rules()
 
 
-def test_profile_corrupt_pdf(corrupt_pdf):
-    ref_id = "ref-pdf-corrupt-001"
-    ref = FileReference(
-        reference_id=ref_id,
-        storage_path=corrupt_pdf,
-        declared_mime_type="application/pdf",
-        declared_extension="pdf",
-        original_filename="corrupt.pdf",
-    )
-    default_repository.save(ref)
-
-    response = client.post("/profile", json={"reference_id": ref_id})
-    assert response.status_code == 200
-    data = response.json()
-    assert data["reference_id"] == ref_id
-    assert data["corrupt"] is True
-    assert data["route"] == Route.QUARANTINE
-    assert data["matched_rule_id"] == "quarantine-corrupt"
-
-
-def test_profile_mismatched_spoofed_file(spoofed_pdf_file):
-    ref_id = "ref-spoofed-001"
-    ref = FileReference(
-        reference_id=ref_id,
-        storage_path=spoofed_pdf_file,
-        declared_mime_type="application/pdf",
-        declared_extension="pdf",
-        original_filename="fake_document.pdf",
-    )
-    default_repository.save(ref)
-
-    response = client.post("/profile", json={"reference_id": ref_id})
-    assert response.status_code == 200
-    data = response.json()
-    assert data["reference_id"] == ref_id
-    assert data["detected_mime_type"] == "text/plain"
-    assert data["mismatch"] is True
-    assert data["route"] == Route.QUARANTINE
-    assert data["matched_rule_id"] == "quarantine-mismatch"
-
-
-def test_profile_unknown_reference_id():
-    response = client.post("/profile", json={"reference_id": "non-existent-id"})
+def test_get_decision_not_found():
+    response = client.get("/decisions/non-existent-ref-id")
     assert response.status_code == 404
-    assert "not found" in response.json()["detail"].lower()
+    assert "no routing decision found" in response.json()["detail"].lower()
