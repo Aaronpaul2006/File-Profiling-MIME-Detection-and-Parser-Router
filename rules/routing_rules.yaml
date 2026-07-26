@@ -1,0 +1,87 @@
+rules:
+  # Security Fallback Rules (Evaluated First)
+  - id: quarantine-corrupt
+    route: QUARANTINE
+    conditions:
+      corrupt: true
+
+  - id: quarantine-encrypted
+    route: QUARANTINE
+    conditions:
+      encrypted: true
+
+  - id: quarantine-mismatch
+    route: QUARANTINE
+    conditions:
+      mismatch: true
+
+  # Content-Specific Rules
+  - id: pdf-native-high-text
+    route: PDF_NATIVE
+    conditions:
+      mime_type: "application/pdf"
+      native_text_ratio_min: 0.7
+
+  - id: pdf-scanned-high-image
+    route: PDF_SCANNED
+    conditions:
+      mime_type: "application/pdf"
+      image_only_page_ratio_min: 0.7
+
+  - id: pdf-mixed
+    route: PDF_MIXED
+    conditions:
+      mime_type: "application/pdf"
+
+  - id: docx-native
+    route: DOCX_NATIVE
+    conditions:
+      mime_types:
+        - "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+  - id: doc-legacy
+    route: DOC_LEGACY
+    conditions:
+      mime_types:
+        - "application/msword"
+
+  - id: xlsx-native
+    route: XLSX_NATIVE
+    conditions:
+      mime_types:
+        - "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+  - id: xls-legacy
+    route: XLS_LEGACY
+    conditions:
+      mime_types:
+        - "application/vnd.ms-excel"
+
+  - id: pptx-native
+    route: PPTX_NATIVE
+    conditions:
+      mime_types:
+        - "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+  - id: ppt-legacy
+    route: PPT_LEGACY
+    conditions:
+      mime_types:
+        - "application/vnd.ms-powerpoint"
+
+  - id: image-document
+    route: IMAGE_DOCUMENT
+    conditions:
+      mime_types:
+        - "image/tiff"
+
+  - id: image-general
+    route: IMAGE_GENERAL
+    conditions:
+      mime_types:
+        - "image/png"
+        - "image/jpeg"
+
+  - id: fallback-unsupported
+    route: UNSUPPORTED
+    conditions: {}

@@ -1,0 +1,26 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    container_name: wp02-file-router-app
+    ports:
+      - "8000:8000"
+    environment:
+      - TIKA_URL=${TIKA_URL:-http://tika:9998}
+    depends_on:
+      - tika
+    networks:
+      - app-network
+
+  tika:
+    image: apache/tika:latest
+    container_name: wp02-file-router-tika
+    ports:
+      - "9998:9998"
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
