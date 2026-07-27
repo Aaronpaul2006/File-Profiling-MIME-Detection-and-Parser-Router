@@ -1,104 +1,158 @@
 # wp02-file-router
 
-A high-performance Python + FastAPI service for file reference ingestion, content-based MIME detection, PDF page sampling, file-spoofing defense, declarative YAML rule engine routing, and decision persistence.
+This service profiles file references already stored on disk, inspecting their byte headers, PDF structure, and language heuristics to evaluate routing rules defined in `rules/routing_rules.yaml`. Instead of accepting raw file uploads, `POST /profile` looks up a pre-registered `reference_id`, sniffs the actual file content on disk, matches it against declarative rules, persists the routing decision to SQLite (`decisions.db`), and returns the assigned route along with extracted metadata and warnings.
 
----
-
-## Features
-
-- **Reference Ingestion**: Ingests registered file references via `FileReference` model rather than accepting raw file uploads.
-- **Content-Based MIME Detection**: Uses `libmagic` (`python-magic`) to sniff actual file bytes on disk for spoofing defense.
-- **Metadata & PDF Sampling**: Uses `pypdf` to sample PDF pages, estimating `native_text_ratio` and `image_only_page_ratio`, page counts, encryption, and corruption flags.
-- **Language Candidate Detection**: Zero-dependency stop-word heuristic identifying text sample languages.
-- **Declarative YAML Rule Engine**: Evaluates configurable rules in [`rules/routing_rules.yaml`](file:///d:/WP-02/rules/routing_rules.yaml) to output one of 13 approved routes (`DOCX_NATIVE`, `DOC_LEGACY`, `XLSX_NATIVE`, `XLS_LEGACY`, `PPTX_NATIVE`, `PPT_LEGACY`, `PDF_NATIVE`, `PDF_SCANNED`, `PDF_MIXED`, `IMAGE_DOCUMENT`, `IMAGE_GENERAL`, `UNSUPPORTED`, `QUARANTINE`).
-- **SQLite Decision Persistence**: Records decision history, version markers, confidence scores, and warnings for lookup and auditability.
-
----
-
-## Real API Endpoints
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/health` | Service health check returning `{"status": "ok"}`. |
-| `POST` | `/profile` | Accepts JSON `{"reference_id": "..."}`, sniffs content, evaluates routing rules, persists decision, and returns full profiling response. |
-| `GET` | `/decisions/{reference_id}` | Retrieves the most recent persisted routing decision for a given `reference_id`. |
-
----
-
-## Environment Variables
-
-| Variable | Description | Default |
-| :--- | :--- | :--- |
-| `TIKA_URL` | Apache Tika Server endpoint URL | `http://tika:9998` (Docker) / `http://localhost:9998` (Local) |
-| `HOST` | Server host binding address | `0.0.0.0` |
-| `PORT` | Server port binding | `8000` |
-
----
+Known Limitation: The repository depends on an upstream service to register file references in `FileReferenceRepository`. Because that upstream component is not included in this repository, `FileReferenceRepository` uses an in-memory dictionary (`default_repository` in `app/core/repository.py`) that starts empty. There is currently no HTTP API endpoint to register file references over curl, so sending `POST /profile` to a fresh standalone server will return `404 Not Found` unless references are seeded directly in Python code or tests.
 
 ## Running Locally
 
-### Option 1: Docker Compose (Recommended)
+### Option 1: Docker Compose
 
-Start the app container and the official Apache Tika Server dependency together:
+Start the application container and Apache Tika Server dependency together:
 
 ```bash
-docker-compose up --build
+docker-compose up --build -d
 ```
 
-The service will be accessible at `http://localhost:8000` and Tika Server at `http://localhost:9998`.
+The FastAPI application will run at `http://localhost:8000` and Tika Server at `http://localhost:9998`.
 
 ### Option 2: Local Python Environment
 
-1. **Install Dependencies**:
-   - Linux: `sudo apt-get install libmagic1 && pip install -r requirements.txt`
-   - Windows: `pip install -r requirements.txt python-magic-bin`
+1. Start Apache Tika in Docker:
+```bash
+docker run -d -p 9998:9998 --name tika-server apache/tika:latest
+```
 
-2. **Start Apache Tika Server**:
-   ```bash
-   docker run -d -p 9998:9998 --name tika-server apache/tika:latest
-   ```
+2. Install Python dependencies:
+```bash
+pip install -r requirements.txt
+```
 
-3. **Start FastAPI Application**:
-   ```bash
-   uvicorn app.main:app --host 0.0.0.0 --port 8000
-   ```
+3. Run the application with Uvicorn:
+```bash
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
 
----
+### Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `TIKA_URL` | `http://tika:9998` (Docker) / `http://localhost:9998` (Local) | Endpoint URL for Apache Tika Server |
+| `HOST` | `0.0.0.0` | Binding address for the server |
+| `PORT` | `8000` | Port for the FastAPI application |
+
+## Trying It Out
+
+### Health Check
+
+```bash
+curl -s http://127.0.0.1:8000/health
+```
+
+Output:
+```json
+{"status":"ok"}
+```
+
+### Registering a Reference & Testing POST /profile
+
+Because no HTTP endpoint exists for file reference registration, you must seed a `FileReference` into `default_repository` using Python before calling `POST /profile`. You can do this via an interactive Python script or `TestClient`:
+
+```python
+from fastapi.testclient import TestClient
+from app.main import app
+from app.core.repository import default_repository
+from app.models.file_reference import FileReference
+
+# Seed a file reference in memory
+default_repository.save(
+    FileReference(
+        reference_id="sample-doc-001",
+        storage_path="README.md",
+        declared_mime_type="text/markdown",
+        declared_extension="md"
+    )
+)
+
+client = TestClient(app)
+response = client.post("/profile", json={"reference_id": "sample-doc-001"})
+print(response.json())
+```
+
+Response format from `POST /profile`:
+```json
+{
+  "reference_id": "sample-doc-001",
+  "route": "UNSUPPORTED",
+  "confidence": 0.0,
+  "matched_rule": "no_match",
+  "route_version": "1.0.0",
+  "warnings": [
+    "No matching routing rule found for detected MIME type 'text/plain'."
+  ],
+  "profile": {
+    "reference_id": "sample-doc-001",
+    "detected_mime_type": "text/plain",
+    "declared_mime_type": "text/markdown",
+    "declared_extension": "md",
+    "mismatch": false,
+    "page_count": null,
+    "encrypted": false,
+    "corrupt": false,
+    "language_candidates": ["en", "de"],
+    "native_text_ratio": null,
+    "image_only_page_ratio": null
+  }
+}
+```
+
+### Retrieving Persisted Decisions
+
+```bash
+curl -s http://127.0.0.1:8000/decisions/sample-doc-001
+```
+
+Returns the latest decision stored in SQLite (`decisions.db`).
+
+## Supported Routes
+
+| Route | Description |
+| :--- | :--- |
+| `DOCX_NATIVE` | Word OpenXML document (.docx) |
+| `DOC_LEGACY` | Word binary OLE document (.doc) |
+| `XLSX_NATIVE` | Excel OpenXML spreadsheet (.xlsx) |
+| `XLS_LEGACY` | Excel binary OLE spreadsheet (.xls) |
+| `PPTX_NATIVE` | PowerPoint OpenXML presentation (.pptx) |
+| `PPT_LEGACY` | PowerPoint binary OLE presentation (.ppt) |
+| `PDF_NATIVE` | PDF with high native text ratio |
+| `PDF_SCANNED` | PDF with high image page ratio |
+| `PDF_MIXED` | PDF containing mixed text and images |
+| `IMAGE_DOCUMENT` | Multi-page image document (.tiff) |
+| `IMAGE_GENERAL` | Raster image (.png, .jpeg) |
+| `UNSUPPORTED` | MIME type or format not matched by rules |
+| `QUARANTINE` | Corrupt, encrypted, or extension/MIME mismatch file |
 
 ## Running Tests
 
-Run the full pytest suite across all phases:
+Run the test suite with pytest from the repository root:
 
 ```bash
-pytest -v
+python -m pytest -v
 ```
 
-All 61 test cases (including unit, integration, and the 46-case acceptance corpus) run automatically.
+Current test status: 61 passed across `tests/test_acceptance.py`, `tests/test_health.py`, `tests/test_profile.py`, and `tests/test_rules.py`.
 
----
+## Adding a Routing Rule
 
-## Declarative Routing Rules & Adding New Rules
-
-Routing rules are stored in [`rules/routing_rules.yaml`](file:///d:/WP-02/rules/routing_rules.yaml).
-
-### Adding a New Rule (Configuration-Only)
-
-To add a new routing rule without changing Python code, append a rule object under `rules:` in [`rules/routing_rules.yaml`](file:///d:/WP-02/rules/routing_rules.yaml):
+Rules are loaded from `rules/routing_rules.yaml` and evaluated in order. To add a rule, append an item under `rules:`. Here is an example from `rules/routing_rules.yaml`:
 
 ```yaml
-  - id: markdown-custom-rule
-    route: DOCX_NATIVE
-    confidence: 0.9
+  - id: pdf-native-high-text
+    route: PDF_NATIVE
+    confidence: 0.95
     conditions:
-      extensions:
-        - "md"
-      mime_type: "text/markdown"
+      mime_type: "application/pdf"
+      native_text_ratio_min: 0.7
 ```
 
-The engine reloads the YAML definition dynamically on startup or demand.
-
----
-
-## Local Persistence Note
-
-Decision persistence uses **SQLite** (`decisions.db` in workspace root) for local development and test execution. Table schemas are created automatically on startup.
+Condition fields support `mime_type`, `mime_types`, `extensions`, `corrupt`, `encrypted`, `mismatch`, `native_text_ratio_min`, `native_text_ratio_max`, `image_only_page_ratio_min`, and `image_only_page_ratio_max`.
